@@ -176,7 +176,7 @@ def build_model(config: dict[str, Any]) -> tuple[WhisperModel, str, str]:
         load_nvidia_libraries()
         cuda_available, cuda_count, cuda_error = detect_cuda()
         if requested_device == "cuda" and not cuda_available:
-            details = f" Dettaglio: {cuda_error}" if cuda_error else ""
+            details = f" Details: {cuda_error}" if cuda_error else ""
             raise RuntimeError(
                 "CUDA was requested but is not available. "
                 "Check the NVIDIA driver, CUDA 12 and cuDNN 9 installation." + details
@@ -237,7 +237,8 @@ def get_audio_files(audio_dir: Path) -> list[Path]:
     )
 
 
-def make_table() -> Table:
+def make_table(rows: list[dict[str, str]] | None = None) -> Table:
+    """Build a fresh Rich table from the current display rows."""
     table = Table(title="Audio transcription", expand=True)
     table.add_column("#", justify="right", style="dim", width=4)
     table.add_column("File", overflow="ellipsis", ratio=5)
@@ -245,6 +246,17 @@ def make_table() -> Table:
     table.add_column("Processing", justify="right", width=12)
     table.add_column("Speed", justify="right", width=10)
     table.add_column("Status", width=19)
+
+    for row in rows or []:
+        table.add_row(
+            row["number"],
+            row["file"],
+            row["duration"],
+            row["processing"],
+            row["speed"],
+            row["status"],
+        )
+
     return table
 
 
@@ -299,26 +311,40 @@ def process_audio_files(
         CONSOLE.print(f"[yellow]No MP3 files found in {audio_dir}.[/yellow]")
         return [], []
 
-    table = make_table()
     results: list[dict[str, Any]] = []
     errors: list[str] = []
+    display_rows: list[dict[str, str]] = []
     processing_config = config["processing"]
     delete_audio = bool(processing_config["delete_audio_after_transcription"])
     skip_existing = bool(processing_config["skip_existing"])
 
     from rich.live import Live
 
-    with Live(table, console=CONSOLE, refresh_per_second=4, vertical_overflow="visible"):
+    # Rich Table rows are not designed for direct cell mutation. Keep the row
+    # values separately and provide Live with a newly built table on each update.
+    with Live(make_table(), console=CONSOLE, refresh_per_second=4, vertical_overflow="visible") as live:
         for index, audio_file in enumerate(audio_files, start=1):
             output_file = output_dir / f"{audio_file.stem}.txt"
 
+            row = {
+                "number": str(index),
+                "file": audio_file.name,
+                "duration": "—",
+                "processing": "—",
+                "speed": "—",
+                "status": "",
+            }
+            display_rows.append(row)
+
             if skip_existing and output_file.exists():
-                table.add_row(str(index), audio_file.name, "—", "—", "—", "[dim]Skipped (TXT already exists)[/dim]")
+                row["status"] = "[dim]Skipped (existing)[/dim]"
                 results.append({"status": "skipped", "file": audio_file.name})
+                live.update(make_table(display_rows), refresh=True)
                 continue
 
-            table.add_row(str(index), audio_file.name, "—", "—", "—", "[yellow]In progress[/yellow]")
-            row_index = len(table.rows) - 1
+            row["status"] = "[yellow]In progress[/yellow]"
+            live.update(make_table(display_rows), refresh=True)
+
             try:
                 audio_duration, elapsed = transcribe_file(model, audio_file, output_file, config)
                 speed = audio_duration / elapsed if elapsed > 0 else 0.0
@@ -330,12 +356,16 @@ def process_audio_files(
                         status = "[green]Completed (MP3 deleted)[/green]"
                     except OSError as exc:
                         status = "[yellow]TXT saved, MP3 kept[/yellow]"
-                        errors.append(f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}")
+                        errors.append(
+                            f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}"
+                        )
 
-                table.rows[row_index].cells[2] = format_duration(audio_duration)
-                table.rows[row_index].cells[3] = format_elapsed(elapsed)
-                table.rows[row_index].cells[4] = f"{speed:.2f}x"
-                table.rows[row_index].cells[5] = status
+                row.update({
+                    "duration": format_duration(audio_duration),
+                    "processing": format_elapsed(elapsed),
+                    "speed": f"{speed:.2f}x",
+                    "status": status,
+                })
                 results.append({
                     "status": "success",
                     "file": audio_file.name,
@@ -344,9 +374,11 @@ def process_audio_files(
                     "speed": speed,
                 })
             except Exception as exc:
-                table.rows[row_index].cells[5] = "[red]Error[/red]"
+                row["status"] = "[red]Error[/red]"
                 errors.append(f"{audio_file.name}: {type(exc).__name__}: {exc}")
                 results.append({"status": "error", "file": audio_file.name, "error": str(exc)})
+            finally:
+                live.update(make_table(display_rows), refresh=True)
 
     return results, errors
 
