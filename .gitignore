@@ -1,0 +1,27 @@
+# Local configuration (keep config.toml.example under version control)
+config.toml
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local audio and generated transcripts
+/audio/*
+!/audio/.gitkeep
+/transcripts/*
+!/transcripts/.gitkeep
+
+# Temporary output files
+*.txt.tmp
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
