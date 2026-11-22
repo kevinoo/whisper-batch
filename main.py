@@ -13,14 +13,11 @@ from typing import Any
 
 import ctranslate2
 from faster_whisper import WhisperModel
-from rich.console import Console
-from rich.table import Table
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = PROJECT_DIR / "config.toml"
 CONFIG_EXAMPLE_FILE = PROJECT_DIR / "config.toml.example"
-CONSOLE = Console()
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "paths": {
@@ -50,6 +47,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 # Keep DLL directory handles alive on Windows for the whole process.
 _DLL_DIRECTORY_HANDLES: list[Any] = []
 
+# The filename column is sized for typical filenames. Longer names are not truncated.
+FILE_COLUMN_WIDTH = 30
+
 
 def deep_merge(defaults: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     """Return defaults overlaid with user values, preserving new default keys."""
@@ -67,7 +67,7 @@ def load_configuration() -> dict[str, Any]:
         if not CONFIG_EXAMPLE_FILE.exists():
             raise FileNotFoundError(f"Configuration file not found: {CONFIG_EXAMPLE_FILE}")
         shutil.copy2(CONFIG_EXAMPLE_FILE, CONFIG_FILE)
-        CONSOLE.print("[green]Created config.toml from the example configuration.[/green]")
+        print("Created config.toml from the example configuration.")
 
     with CONFIG_FILE.open("rb") as config_file:
         user_config = tomllib.load(config_file)
@@ -115,8 +115,8 @@ def load_nvidia_libraries() -> list[str]:
     """Make pip-installed NVIDIA runtime libraries discoverable where possible."""
     loaded: list[str] = []
     library_directories = (
-            _package_library_directories("nvidia.cublas")
-            + _package_library_directories("nvidia.cudnn")
+        _package_library_directories("nvidia.cublas")
+        + _package_library_directories("nvidia.cudnn")
     )
 
     if not library_directories:
@@ -132,8 +132,8 @@ def load_nvidia_libraries() -> list[str]:
         return loaded
 
     if sys.platform.startswith("linux"):
-        # The launcher script sets LD_LIBRARY_PATH before Python starts. These
-        # explicit loads are an additional best-effort fallback.
+        # run.sh sets LD_LIBRARY_PATH before Python starts. These explicit loads
+        # are an additional best-effort fallback for direct Python invocations.
         mode = getattr(ctypes, "RTLD_GLOBAL", 0)
         preferred_names = ("libcublasLt.so", "libcublas.so", "libcudnn.so")
         candidates: list[Path] = []
@@ -183,11 +183,11 @@ def build_model(config: dict[str, Any]) -> tuple[WhisperModel, str, str]:
             )
         if requested_device == "auto" and not cuda_available:
             reason = f" ({cuda_error})" if cuda_error else ""
-            CONSOLE.print(f"[yellow]CUDA is unavailable{reason}: falling back to CPU.[/yellow]")
+            print(f"CUDA is unavailable{reason}: falling back to CPU.")
 
         if cuda_available:
             try:
-                CONSOLE.print(f"NVIDIA GPU detected: {cuda_count} device(s). Loading model...")
+                print(f"NVIDIA GPU detected: {cuda_count} device(s). Loading model...")
                 model = WhisperModel(
                     model_config["name"],
                     device="cuda",
@@ -198,11 +198,11 @@ def build_model(config: dict[str, Any]) -> tuple[WhisperModel, str, str]:
             except Exception as exc:
                 if requested_device == "cuda":
                     raise RuntimeError(f"Could not initialize the model on CUDA: {exc}") from exc
-                CONSOLE.print(f"[yellow]CUDA model initialization failed ({exc}). Falling back to CPU.[/yellow]")
+                print(f"CUDA model initialization failed ({exc}). Falling back to CPU.")
 
     cpu_threads = max(1, int(hardware["cpu_threads"]))
     compute_type = str(hardware["cpu_compute_type"])
-    CONSOLE.print(f"Loading model on CPU ({cpu_threads} thread, {compute_type})...")
+    print(f"Loading model on CPU ({cpu_threads} threads, {compute_type})...")
     model = WhisperModel(
         model_config["name"],
         device="cpu",
@@ -224,7 +224,7 @@ def format_duration(seconds: float | int | None) -> str:
 
 def format_elapsed(seconds: float | None) -> str:
     if seconds is None:
-        return "—"
+        return "-"
     if seconds < 60:
         return f"{seconds:.1f}s"
     return format_duration(seconds)
@@ -237,34 +237,37 @@ def get_audio_files(audio_dir: Path) -> list[Path]:
     )
 
 
-def make_table(rows: list[dict[str, str]] | None = None) -> Table:
-    """Build a fresh Rich table from the current display rows."""
-    table = Table(title="Audio transcription", expand=True)
-    table.add_column("#", justify="right", style="dim", width=4)
-    table.add_column("File", overflow="ellipsis", ratio=5)
-    table.add_column("Duration", justify="right", width=9)
-    table.add_column("Processing", justify="right", width=12)
-    table.add_column("Speed", justify="right", width=10)
-    table.add_column("Status", width=19)
+def print_table_header() -> None:
+    print(
+        f"{'#':>3} | {'File':<{FILE_COLUMN_WIDTH}} | {'Duration':>8} | "
+        f"{'Processing':>10} | {'Speed':>7} | Status"
+    )
+    print(
+        f"{'-' * 3}-+-{'-' * FILE_COLUMN_WIDTH}-+-{'-' * 8}-+-"
+        f"{'-' * 10}-+-{'-' * 7}-+--------"
+    )
 
-    for row in rows or []:
-        table.add_row(
-            row["number"],
-            row["file"],
-            row["duration"],
-            row["processing"],
-            row["speed"],
-            row["status"],
-        )
 
-    return table
+def print_table_row(
+    number: int,
+    filename: str,
+    duration: str = "-",
+    processing: str = "-",
+    speed: str = "-",
+    status: str = "",
+) -> None:
+    # Filenames longer than FILE_COLUMN_WIDTH are deliberately not truncated.
+    print(
+        f"{number:>3} | {filename:<{FILE_COLUMN_WIDTH}} | {duration:>8} | "
+        f"{processing:>10} | {speed:>7} | {status}"
+    )
 
 
 def transcribe_file(
-        model: WhisperModel,
-        audio_file: Path,
-        output_file: Path,
-        config: dict[str, Any],
+    model: WhisperModel,
+    audio_file: Path,
+    output_file: Path,
+    config: dict[str, Any],
 ) -> tuple[float, float]:
     model_config = config["model"]
     started_at = time.perf_counter()
@@ -301,84 +304,70 @@ def transcribe_file(
 
 
 def process_audio_files(
-        model: WhisperModel,
-        config: dict[str, Any],
-        audio_dir: Path,
-        output_dir: Path,
+    model: WhisperModel,
+    config: dict[str, Any],
+    audio_dir: Path,
+    output_dir: Path,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     audio_files = get_audio_files(audio_dir)
     if not audio_files:
-        CONSOLE.print(f"[yellow]No MP3 files found in {audio_dir}.[/yellow]")
+        print(f"No MP3 files found in {audio_dir}.")
         return [], []
 
     results: list[dict[str, Any]] = []
     errors: list[str] = []
-    display_rows: list[dict[str, str]] = []
     processing_config = config["processing"]
     delete_audio = bool(processing_config["delete_audio_after_transcription"])
     skip_existing = bool(processing_config["skip_existing"])
 
-    from rich.live import Live
+    print("\nAudio transcription")
+    print_table_header()
 
-    # Rich Table rows are not designed for direct cell mutation. Keep the row
-    # values separately and provide Live with a newly built table on each update.
-    with Live(make_table(), console=CONSOLE, refresh_per_second=4, vertical_overflow="visible") as live:
-        for index, audio_file in enumerate(audio_files, start=1):
-            output_file = output_dir / f"{audio_file.stem}.txt"
+    for index, audio_file in enumerate(audio_files, start=1):
+        output_file = output_dir / f"{audio_file.stem}.txt"
 
-            row = {
-                "number": str(index),
+        if skip_existing and output_file.exists():
+            print_table_row(index, audio_file.name, status="Skipped (existing)")
+            results.append({"status": "skipped", "file": audio_file.name})
+            continue
+
+        print(f"Processing {index}/{len(audio_files)}: {audio_file.name}", flush=True)
+
+        try:
+            audio_duration, elapsed = transcribe_file(model, audio_file, output_file, config)
+            speed = audio_duration / elapsed if elapsed > 0 else 0.0
+            status = "Completed"
+
+            if delete_audio:
+                try:
+                    audio_file.unlink()
+                    status = "Completed (MP3 deleted)"
+                except OSError as exc:
+                    status = "TXT saved, MP3 kept"
+                    errors.append(
+                        f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}"
+                    )
+
+            print_table_row(
+                index,
+                audio_file.name,
+                duration=format_duration(audio_duration),
+                processing=format_elapsed(elapsed),
+                speed=f"{speed:.2f}x",
+                status=status,
+            )
+            results.append({
+                "status": "success",
                 "file": audio_file.name,
-                "duration": "—",
-                "processing": "—",
-                "speed": "—",
-                "status": "",
-            }
-            display_rows.append(row)
-
-            if skip_existing and output_file.exists():
-                row["status"] = "[dim]Skipped (existing)[/dim]"
-                results.append({"status": "skipped", "file": audio_file.name})
-                live.update(make_table(display_rows), refresh=True)
-                continue
-
-            row["status"] = "[yellow]In progress[/yellow]"
-            live.update(make_table(display_rows), refresh=True)
-
-            try:
-                audio_duration, elapsed = transcribe_file(model, audio_file, output_file, config)
-                speed = audio_duration / elapsed if elapsed > 0 else 0.0
-                status = "[green]Completed[/green]"
-
-                if delete_audio:
-                    try:
-                        audio_file.unlink()
-                        status = "[green]Completed (MP3 deleted)[/green]"
-                    except OSError as exc:
-                        status = "[yellow]TXT saved, MP3 kept[/yellow]"
-                        errors.append(
-                            f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}"
-                        )
-
-                row.update({
-                    "duration": format_duration(audio_duration),
-                    "processing": format_elapsed(elapsed),
-                    "speed": f"{speed:.2f}x",
-                    "status": status,
-                })
-                results.append({
-                    "status": "success",
-                    "file": audio_file.name,
-                    "duration": audio_duration,
-                    "elapsed": elapsed,
-                    "speed": speed,
-                })
-            except Exception as exc:
-                row["status"] = "[red]Error[/red]"
-                errors.append(f"{audio_file.name}: {type(exc).__name__}: {exc}")
-                results.append({"status": "error", "file": audio_file.name, "error": str(exc)})
-            finally:
-                live.update(make_table(display_rows), refresh=True)
+                "duration": audio_duration,
+                "elapsed": elapsed,
+                "speed": speed,
+            })
+        except Exception as exc:
+            error_message = f"{type(exc).__name__}: {exc}"
+            print_table_row(index, audio_file.name, status="Error")
+            errors.append(f"{audio_file.name}: {error_message}")
+            results.append({"status": "error", "file": audio_file.name, "error": str(exc)})
 
     return results, errors
 
@@ -388,34 +377,33 @@ def print_summary(results: list[dict[str, Any]], errors: list[str]) -> None:
     skipped = sum(item["status"] == "skipped" for item in results)
     failed = sum(item["status"] == "error" for item in results)
 
-    CONSOLE.print()
-    CONSOLE.print("[bold]Summary[/bold]")
-    CONSOLE.print(f"Files processed: {len(results)} | Completed: {successes} | Skipped: {skipped} | Errors: {failed}")
+    print("\nSummary")
+    print(f"Files found: {len(results)} | Completed: {successes} | Skipped: {skipped} | Errors: {failed}")
 
     if errors:
-        CONSOLE.print("\n[bold red]Issues[/bold red]")
+        print("\nIssues")
         for error in errors:
-            CONSOLE.print(f"- {error}")
+            print(f"- {error}")
 
 
 def main() -> int:
     try:
         config = load_configuration()
         audio_dir, output_dir = prepare_directories(config)
-        CONSOLE.print(f"Audio folder: [cyan]{audio_dir}[/cyan]")
-        CONSOLE.print(f"Transcript folder: [cyan]{output_dir}[/cyan]")
+        print(f"Audio folder: {audio_dir}")
+        print(f"Transcript folder: {output_dir}")
 
         model, device, compute_type = build_model(config)
-        CONSOLE.print(f"Model ready: [bold]{config['model']['name']}[/bold] | Device: [bold]{device}[/bold] | Compute: {compute_type}")
+        print(f"Model ready: {config['model']['name']} | Device: {device} | Compute: {compute_type}")
 
         results, errors = process_audio_files(model, config, audio_dir, output_dir)
         print_summary(results, errors)
         return 1 if any(item["status"] == "error" for item in results) else 0
     except (FileNotFoundError, ValueError, RuntimeError, OSError, tomllib.TOMLDecodeError) as exc:
-        CONSOLE.print(f"[bold red]Error:[/bold red] {exc}")
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        CONSOLE.print("\n[yellow]Interrupted by user. Audio files that were not completed have been kept.[/yellow]")
+        print("\nInterrupted by user. Audio files that were not completed have been kept.")
         return 130
 
 

@@ -1,19 +1,19 @@
 [paths]
-# Base path relative to the project folder (or an absolute path).
+# Base path, relative to the project directory (or an absolute path).
 base_dir = "."
 audio_dir = "audio"
 output_dir = "transcripts"
 
 [model]
-# Available models: tiny, base, small, medium, large-v3, distil-large-v3, etc.
+# Available examples: tiny, base, small, medium, large-v3, distil-large-v3, etc.
 name = "small"
-language = "it" # Usa "auto" per il rilevamento automatico.
+language = "it" # Use "auto" for automatic language detection.
 beam_size = 5
 vad_filter = true
 
 [hardware]
-# "auto" tries CUDA and falls back to the CPU if it is not available.
-# Allowed values: "auto", "cpu", "cuda"
+# "auto" tries CUDA first and falls back to the CPU when unavailable.
+# Accepted values: "auto", "cpu", "cuda".
 device = "auto"
 cpu_compute_type = "int8"
 cpu_threads = 8

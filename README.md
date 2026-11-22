@@ -11,7 +11,7 @@ It can run on a CPU or an NVIDIA GPU. With automatic device selection enabled, W
 - Supports CPU processing and NVIDIA CUDA acceleration.
 - Automatically detects CUDA availability when `device = "auto"` is selected.
 - Supports configurable Whisper models, transcription language, beam size, VAD filtering, and worker count.
-- Displays a summary table with audio duration, processing time, real-time speed factor, and file status.
+- Prints a lightweight, pipe-separated summary with audio duration, processing time, real-time speed factor, and file status.
 - Can skip files that already have a transcript.
 - Can optionally delete an MP3 after its non-empty transcript has been saved successfully.
 - Keeps the original audio file if transcription fails or produces an empty result.
@@ -31,7 +31,7 @@ It can run on a CPU or an NVIDIA GPU. With automatic device selection enabled, W
 Clone the repository and create a virtual environment:
 
 ```bash
-git clone https://github.com/<YOUR_GITHUB_USERNAME>/whisper-batch.git
+git clone https://github.com/kevinoo/whisper-batch.git
 cd whisper-batch
 python3 -m venv .venv
 source .venv/bin/activate
@@ -42,7 +42,7 @@ pip install -r requirements.txt
 ### Windows (PowerShell)
 
 ```powershell
-git clone https://github.com/<YOUR_GITHUB_USERNAME>/whisper-batch.git
+git clone https://github.com/kevinoo/whisper-batch.git
 cd whisper-batch
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -50,7 +50,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Replace `<YOUR_GITHUB_USERNAME>` with the GitHub account or organization that hosts the repository.
+Replace `kevinoo` with the GitHub account or organization that hosts the repository.
 
 On the first run, WhisperBatch creates `config.toml` by copying `config.toml.example`. Edit `config.toml` to customize the settings for your machine. This local file is excluded from Git.
 
@@ -177,12 +177,22 @@ A source MP3 is not deleted if transcription fails, produces no text, or the tra
 
 ## Output and error handling
 
-For each file, the terminal table reports:
+For each file, the terminal prints one pipe-separated row with these columns:
 
+- **File:** the source MP3 filename. The filename column is sized for 30 characters; longer names are not truncated and may make that row slightly misaligned.
 - **Duration:** the duration of the source audio.
 - **Processing:** the time spent generating the transcript.
 - **Speed:** processing speed relative to real time (for example, `2.00x` means the audio was processed twice as fast as its playback duration).
 - **Status:** completed, skipped because a transcript already exists, or failed.
+
+Example:
+
+```text
+  # | File                           | Duration | Processing |   Speed | Status
+----+--------------------------------+----------+------------+---------+--------
+  1 | interview.mp3                  |    30:00 |      58.3s | 30.86x  | Completed (MP3 deleted)
+  2 | meeting-recording.mp3           |    12:45 |      42.1s | 18.18x  | Skipped (existing)
+```
 
 Transcripts are first written to a temporary file and then moved to their final `.txt` filename. This avoids leaving a partially written final transcript if saving fails. Errors are collected and displayed in the final summary; other files continue to be processed.
 
