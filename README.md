@@ -20,7 +20,7 @@ It can run on a CPU or an NVIDIA GPU. With automatic device selection enabled, W
 
 ## Requirements
 
-- Python 3.11 or newer (`tomllib`, used to read the configuration file, is included in the Python standard library from 3.11 onwards).
+- Python 3.14 or newer (`tomllib`, used to read the configuration file, is included in the Python standard library from 3.14 onwards).
 - An Internet connection on the first run to download the selected Whisper model.
 - No separate FFmpeg installation is normally required. `faster-whisper` uses PyAV, which provides the required FFmpeg libraries through its binary packages.
 
