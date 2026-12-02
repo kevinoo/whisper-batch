@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import ctypes
 import importlib
 import os
@@ -39,17 +37,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "processing": {
         "num_workers": 1,
-        "delete_audio_after_transcription": True,
         "skip_existing": True,
+        "delete_audio_after_transcription": True,
+        # "delete_audio_on_failure_transcription": False,
     },
+    "output_table_length": {
+        "index": 5
+    }
 }
 
-# Keep DLL directory handles alive on Windows for the whole process.
+# Keep DLL directory handles alive on Windows for the whole process
 _DLL_DIRECTORY_HANDLES: list[Any] = []
-
-# The filename column is sized for typical filenames. Longer names are not truncated.
-FILE_COLUMN_WIDTH = 30
-
 
 def deep_merge(defaults: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
     """Return defaults overlaid with user values, preserving new default keys."""
@@ -112,7 +110,7 @@ def _package_library_directories(package_name: str) -> list[Path]:
 
 
 def load_nvidia_libraries() -> list[str]:
-    """Make pip-installed NVIDIA runtime libraries discoverable where possible."""
+    """Make pip-installed NVIDIA runtime libraries discoverable where possible"""
     loaded: list[str] = []
     library_directories = (
         _package_library_directories("nvidia.cublas")
@@ -133,7 +131,7 @@ def load_nvidia_libraries() -> list[str]:
 
     if sys.platform.startswith("linux"):
         # run.sh sets LD_LIBRARY_PATH before Python starts. These explicit loads
-        # are an additional best-effort fallback for direct Python invocations.
+        # are an additional best-effort fallback for direct Python invocations
         mode = getattr(ctypes, "RTLD_GLOBAL", 0)
         preferred_names = ("libcublasLt.so", "libcublas.so", "libcudnn.so")
         candidates: list[Path] = []
@@ -150,7 +148,7 @@ def load_nvidia_libraries() -> list[str]:
                 ctypes.CDLL(str(library_path), mode=mode)
                 loaded.append(str(library_path))
             except OSError:
-                # CUDA availability is tested separately via CTranslate2.
+                # CUDA availability is tested separately via CTranslate2
                 continue
 
     return loaded
@@ -160,7 +158,7 @@ def detect_cuda() -> tuple[bool, int, str | None]:
     try:
         device_count = ctranslate2.get_cuda_device_count()
         return device_count > 0, device_count, None
-    except Exception as exc:  # CTranslate2 can raise when runtime libraries are missing.
+    except Exception as exc:  # CTranslate2 can raise when runtime libraries are missing
         return False, 0, str(exc)
 
 
@@ -233,42 +231,21 @@ def format_elapsed(seconds: float | None) -> str:
 def get_audio_files(audio_dir: Path) -> list[Path]:
     return sorted(
         (path for path in audio_dir.iterdir() if path.is_file() and path.suffix.lower() == ".mp3"),
-        key=lambda path: path.name.casefold(),
+        #key=lambda path: path.name.casefold(), # order by name
+        key=lambda path: path.stat().st_size  # order by size
+        #reverse=True
     )
-
 
 def print_table_header() -> None:
-    print(
-        f"{'#':>3} | {'File':<{FILE_COLUMN_WIDTH}} | {'Duration':>8} | "
-        f"{'Processing':>10} | {'Speed':>7} | Status"
-    )
-    print(
-        f"{'-' * 3}-+-{'-' * FILE_COLUMN_WIDTH}-+-{'-' * 8}-+-"
-        f"{'-' * 10}-+-{'-' * 7}-+--------"
-    )
+    print(f"{'#':>3} | {'File':<50} | {'Duration':>8} | {'Processing':>10} | {'Speed':>7} | {'Status':<20}")
+    print(f"{'-' * 3}-+-{'-' * 50}-+-{'-' * 8}-+-{'-' * 10}-+-{'-' * 7}-+-{'-' * 20}")
 
 
-def print_table_row(
-    number: int,
-    filename: str,
-    duration: str = "-",
-    processing: str = "-",
-    speed: str = "-",
-    status: str = "",
-) -> None:
-    # Filenames longer than FILE_COLUMN_WIDTH are deliberately not truncated.
-    print(
-        f"{number:>3} | {filename:<{FILE_COLUMN_WIDTH}} | {duration:>8} | "
-        f"{processing:>10} | {speed:>7} | {status}"
-    )
+def print_table_row(number: int, filename: str, duration: str = "-", processing: str = "-", speed: str = "-", status: str = "",) -> None:
+    print(f"{number:>3} | {filename:<50} | {duration:>8} | {processing:>10} | {speed:>7} | {status:<20}")
 
 
-def transcribe_file(
-    model: WhisperModel,
-    audio_file: Path,
-    output_file: Path,
-    config: dict[str, Any],
-) -> tuple[float, float]:
+def transcribe_file( model: WhisperModel, audio_file: Path, output_file: Path, config: dict[str, Any],) -> tuple[float, float]:
     model_config = config["model"]
     started_at = time.perf_counter()
 
@@ -288,8 +265,8 @@ def transcribe_file(
     elapsed = time.perf_counter() - started_at
     transcript = " ".join(transcript_parts).strip()
 
-    if not transcript:
-        raise ValueError("The transcription is empty. The original audio file has been kept.")
+    # if not transcript:
+    #     raise ValueError("The transcription is empty. The original audio file has been kept.")
 
     temporary_file = output_file.with_suffix(output_file.suffix + ".tmp")
     try:
@@ -303,12 +280,7 @@ def transcribe_file(
     return audio_duration, elapsed
 
 
-def process_audio_files(
-    model: WhisperModel,
-    config: dict[str, Any],
-    audio_dir: Path,
-    output_dir: Path,
-) -> tuple[list[dict[str, Any]], list[str]]:
+def process_audio_files(model: WhisperModel, config: dict[str, Any], audio_dir: Path, output_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     audio_files = get_audio_files(audio_dir)
     if not audio_files:
         print(f"No MP3 files found in {audio_dir}.")
@@ -317,7 +289,8 @@ def process_audio_files(
     results: list[dict[str, Any]] = []
     errors: list[str] = []
     processing_config = config["processing"]
-    delete_audio = bool(processing_config["delete_audio_after_transcription"])
+    delete_audio_on_success = bool(processing_config["delete_audio_after_transcription"])
+    # delete_audio_on_failure = bool(processing_config["delete_audio_on_failure_transcription"])
     skip_existing = bool(processing_config["skip_existing"])
 
     print("\nAudio transcription")
@@ -331,31 +304,20 @@ def process_audio_files(
             results.append({"status": "skipped", "file": audio_file.name})
             continue
 
-        print(f"Processing {index}/{len(audio_files)}: {audio_file.name}", flush=True)
-
         try:
             audio_duration, elapsed = transcribe_file(model, audio_file, output_file, config)
             speed = audio_duration / elapsed if elapsed > 0 else 0.0
             status = "Completed"
 
-            if delete_audio:
+            if delete_audio_on_success:
                 try:
                     audio_file.unlink()
                     status = "Completed (MP3 deleted)"
                 except OSError as exc:
                     status = "TXT saved, MP3 kept"
-                    errors.append(
-                        f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}"
-                    )
+                    errors.append(f"{audio_file.name}: transcription saved, but could not delete the MP3: {exc}")
 
-            print_table_row(
-                index,
-                audio_file.name,
-                duration=format_duration(audio_duration),
-                processing=format_elapsed(elapsed),
-                speed=f"{speed:.2f}x",
-                status=status,
-            )
+            print_table_row(index,audio_file.name,duration=format_duration(audio_duration),processing=format_elapsed(elapsed),speed=f"{speed:.2f}x",status=status)
             results.append({
                 "status": "success",
                 "file": audio_file.name,
